@@ -15,7 +15,7 @@ BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "")
 INFERWAY_API_KEY = os.environ.get("INFERWAY_API_KEY", "")
 INFERWAY_BASE_URL = os.environ.get("INFERWAY_BASE_URL", "https://api.inferway.ai/v1")
-INFERWAY_MODEL = os.environ.get("INFERWAY_MODEL", "inferway/qwen3.8-27b-uncensored")
+INFERWAY_MODEL = os.environ.get("INFERWAY_MODEL = os.environ.get("INFERWAY_MODEL", "qwen/qwen4-35b-a3b-uncensored")")
 SECRET_KEY = os.environ.get("OTP_SECRET", "sarsilmaz-ai-gizli-anahtar-2024")
 
 # Kullanıcılar (şimdilik bellekte; kalıcı yapmak istersen sonra DB ekleriz)
