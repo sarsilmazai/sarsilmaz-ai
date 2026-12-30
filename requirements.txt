@@ -1,8 +1,0 @@
-
-fastapi
-uvicorn[standard]
-httpx
-python-dotenv
-aiosqlite
-pwdlib[argon2]
-email-validator
