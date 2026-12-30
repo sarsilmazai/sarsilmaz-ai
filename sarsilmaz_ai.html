@@ -2043,8 +2043,8 @@ Kullanıcının dili Türkçe ise Türkçe yanıt ver, ama görsel prompt İngil
     st.setProperty('--accent-2', b);
     st.setProperty('--accent-grad', `linear-gradient(135deg, ${a}, ${b})`);
   }
-  function getSavedAccent(){ try{ return JSON.parse(store.get('kadr_accent') || 'null'); }catch(e){ return null; } }
-  function saveAccent(obj){ try{ store.set('kadr_accent', JSON.stringify(obj)); }catch(e){} }
+  function getSavedAccent(){ try{ return JSON.parse(store.get('sarsilmaz_accent') || 'null'); }catch(e){ return null; } }
+  function saveAccent(obj){ try{ store.set('sarsilmaz_accent', JSON.stringify(obj)); }catch(e){} }
   function renderSwatches(){
     const saved = getSavedAccent();
     document.getElementById('swatches').innerHTML = ACCENTS.map(c =>
@@ -2070,7 +2070,7 @@ Kullanıcının dili Türkçe ise Türkçe yanıt ver, ama görsel prompt İngil
   function resetAccent(){
     ['--amber','--amber-dim','--line','--accent-rgb','--accent2-rgb','--accent-1','--accent-2','--accent-grad']
       .forEach(p => document.documentElement.style.removeProperty(p));
-    try{ store.remove('kadr_accent'); }catch(e){}
+    try{ store.remove('sarsilmaz_accent'); }catch(e){}
     document.getElementById('customColor').value = '#8b7cf6';
     renderSwatches();
   }
