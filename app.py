@@ -1,18 +1,37 @@
-import os, time, random, requests
+import os, time, random, hmac, hashlib, requests
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 
 app = Flask(__name__)
 CORS(app)
 
-OTP_STORE = {}
-USERS = {}   # email -> {username, password, email}
-
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "")
+SECRET_KEY = os.environ.get("OTP_SECRET", "sarsilmaz-ai-gizli-anahtar-2024")
 
-def generate_otp():
-    return str(random.randint(100000, 999999))
+# Kullanıcılar (şimdilik bellekte; kalıcı yapmak istersen sonra DB ekleriz)
+USERS = {}
+
+def generate_token(email, code, expires):
+    payload = f"{email}|{code}|{expires}"
+    sig = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{code}|{expires}|{sig}"
+
+def verify_token(email, user_code, token):
+    try:
+        code, expires, sig = token.split("|")
+        expires = int(expires)
+    except Exception:
+        return False, "Geçersiz kod"
+    if time.time() > expires:
+        return False, "Kodun süresi doldu"
+    if user_code != code:
+        return False, "Kod hatalı"
+    payload = f"{email}|{code}|{expires}"
+    expected_sig = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        return False, "Kod doğrulanamadı"
+    return True, "OK"
 
 def send_email_brevo(to_email, code):
     if not BREVO_API_KEY or not SENDER_EMAIL:
@@ -27,7 +46,14 @@ def send_email_brevo(to_email, code):
         "sender": {"name": "Sarsılmaz AI", "email": SENDER_EMAIL},
         "to": [{"email": to_email}],
         "subject": "Sarsılmaz AI Doğrulama Kodunuz",
-        "htmlContent": f"<h2>Sarsılmaz AI</h2><p>Doğrulama kodunuz:</p><h1>{code}</h1><p>10 dakika geçerlidir.</p>",
+        "htmlContent": f"""
+        <div style="font-family:Arial,sans-serif;padding:24px;">
+          <h2 style="color:#6d4fe8;">Sarsılmaz AI</h2>
+          <p>Doğrulama kodunuz:</p>
+          <h1 style="letter-spacing:8px;">{code}</h1>
+          <p>Bu kod 10 dakika geçerlidir.</p>
+        </div>
+        """,
     }
     try:
         r = requests.post(url, json=payload, headers=headers, timeout=20)
@@ -42,12 +68,19 @@ def send_code():
     email = (data.get("email") or data.get("mail") or "").strip().lower()
     if not email or "@" not in email:
         return jsonify({"success": False, "error": "Geçersiz e-posta"}), 400
-    code = generate_otp()
-    OTP_STORE[email] = {"code": code, "expires": time.time() + 600, "attempts": 0}
+
+    code = str(random.randint(100000, 999999))
+    expires = int(time.time()) + 600
+    token = generate_token(email, code, expires)
+
+    # Loglara yaz (test için)
+    print(f"[OTP] {email} -> kod: {code}, token: {token}", flush=True)
+
     ok = send_email_brevo(email, code)
     if not ok:
         return jsonify({"success": False, "error": "Mail gönderilemedi"}), 500
-    return jsonify({"success": True})
+
+    return jsonify({"success": True, "token": token})
 
 @app.route("/verify-code", methods=["POST"])
 @app.route("/verify-otp", methods=["POST"])
@@ -55,22 +88,15 @@ def verify_code():
     data = request.get_json(silent=True) or {}
     email = (data.get("email") or data.get("mail") or "").strip().lower()
     code = (data.get("code") or data.get("otp") or "").strip()
+    token = data.get("token") or ""
     username = data.get("username") or data.get("name") or ""
     password = data.get("password") or ""
 
-    rec = OTP_STORE.get(email)
-    if not rec:
-        return jsonify({"success": False, "error": "Kod bulunamadı"}), 400
-    if time.time() > rec["expires"]:
-        return jsonify({"success": False, "error": "Kodun süresi doldu"}), 400
-    if rec["attempts"] >= 5:
-        return jsonify({"success": False, "error": "Çok fazla deneme"}), 429
-    if rec["code"] != code:
-        rec["attempts"] += 1
-        return jsonify({"success": False, "error": "Kod hatalı"}), 400
+    ok, msg = verify_token(email, code, token)
+    if not ok:
+        return jsonify({"success": False, "error": msg}), 400
 
     USERS[email] = {"username": username, "password": password, "email": email}
-    del OTP_STORE[email]
     return jsonify({"success": True})
 
 @app.route("/login", methods=["POST"])
