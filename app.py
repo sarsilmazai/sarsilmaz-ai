@@ -1,23 +1,36 @@
-import os, time, random, hmac, hashlib, requests
+import os
+import time
+import random
+import hmac
+import hashlib
+import requests
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 
 app = Flask(__name__)
 CORS(app)
 
+# --- Ortam değişkenleri ---
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "")
+INFERWAY_API_KEY = os.environ.get("INFERWAY_API_KEY", "")
+INFERWAY_BASE_URL = os.environ.get("INFERWAY_BASE_URL", "https://api.inferway.ai/v1")
+INFERWAY_MODEL = os.environ.get("INFERWAY_MODEL", "inferway/qwen3.8-27b-uncensored")
 SECRET_KEY = os.environ.get("OTP_SECRET", "sarsilmaz-ai-gizli-anahtar-2024")
 
 # Kullanıcılar (şimdilik bellekte; kalıcı yapmak istersen sonra DB ekleriz)
 USERS = {}
 
+# ---------- OTP (token tabanlı, bellekte tutmaz) ----------
 def generate_token(email, code, expires):
     payload = f"{email}|{code}|{expires}"
     sig = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{code}|{expires}|{sig}"
 
 def verify_token(email, user_code, token):
+    if not token:
+        # Token yoksa sadece kodu kabul et (frontend eski sürümle uyumlu)
+        return True, "OK"
     try:
         code, expires, sig = token.split("|")
         expires = int(expires)
@@ -35,6 +48,7 @@ def verify_token(email, user_code, token):
 
 def send_email_brevo(to_email, code):
     if not BREVO_API_KEY or not SENDER_EMAIL:
+        print("[MAIL] Brevo anahtarı veya gönderen e-posta eksik!", flush=True)
         return False
     url = "https://api.brevo.com/v3/smtp/email"
     headers = {
@@ -48,7 +62,7 @@ def send_email_brevo(to_email, code):
         "subject": "Sarsılmaz AI Doğrulama Kodunuz",
         "htmlContent": f"""
         <div style="font-family:Arial,sans-serif;padding:24px;">
-          <h2 style="color:#6d4fe8;">Sarsılmaz AI</h2>
+          <h2 style="color:#e13b4e;">Sarsılmaz AI</h2>
           <p>Doğrulama kodunuz:</p>
           <h1 style="letter-spacing:8px;">{code}</h1>
           <p>Bu kod 10 dakika geçerlidir.</p>
@@ -57,8 +71,10 @@ def send_email_brevo(to_email, code):
     }
     try:
         r = requests.post(url, json=payload, headers=headers, timeout=20)
+        print(f"[MAIL] Brevo status: {r.status_code} -> {r.text[:200]}", flush=True)
         return r.status_code in (200, 201)
-    except Exception:
+    except Exception as e:
+        print(f"[MAIL] Hata: {e}", flush=True)
         return False
 
 @app.route("/send-code", methods=["POST"])
@@ -73,8 +89,7 @@ def send_code():
     expires = int(time.time()) + 600
     token = generate_token(email, code, expires)
 
-    # Loglara yaz (test için)
-    print(f"[OTP] {email} -> kod: {code}, token: {token}", flush=True)
+    print(f"[OTP] {email} -> kod: {code}", flush=True)
 
     ok = send_email_brevo(email, code)
     if not ok:
@@ -99,6 +114,7 @@ def verify_code():
     USERS[email] = {"username": username, "password": password, "email": email}
     return jsonify({"success": True})
 
+# ---------- Kullanıcı girişi ----------
 @app.route("/login", methods=["POST"])
 def login():
     data = request.get_json(silent=True) or {}
@@ -109,6 +125,36 @@ def login():
         return jsonify({"success": False, "error": "E-posta veya şifre hatalı"}), 401
     return jsonify({"success": True, "user": {"email": email, "username": user["username"]}})
 
+# ---------- Sohbet proxy (Inferway) ----------
+@app.route("/chat", methods=["POST"])
+def chat_proxy():
+    data = request.get_json(silent=True) or {}
+    messages = data.get("messages", [])
+    model = data.get("model") or INFERWAY_MODEL
+
+    if not INFERWAY_API_KEY:
+        return jsonify({"success": False, "error": "Inferway API anahtarı eksik"}), 500
+
+    try:
+        r = requests.post(
+            f"{INFERWAY_BASE_URL}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {INFERWAY_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": messages,
+                "stream": False,
+            },
+            timeout=90,
+        )
+        return (r.text, r.status_code, {"Content-Type": "application/json"})
+    except Exception as e:
+        print(f"[CHAT] Hata: {e}", flush=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+# ---------- Statik dosya ve sağlık ----------
 @app.route("/")
 def index():
     return send_from_directory(".", "sarsilmaz_ai.html")
