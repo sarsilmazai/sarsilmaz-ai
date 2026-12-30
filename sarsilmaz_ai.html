@@ -1959,7 +1959,7 @@ Kullanıcının dili Türkçe ise Türkçe yanıt ver, ama görsel prompt İngil
     const el = document.getElementById('intro');
     if(!el) return;
     el.removeAttribute('id');
-    el.classList.add('hide');
+    el.classList.add('hide')
     setTimeout(() => el.remove(), 1000);
   }
   playIntro();
@@ -2114,7 +2114,7 @@ Kullanıcının dili Türkçe ise Türkçe yanıt ver, ama görsel prompt İngil
   const INFERWAY_MODEL = 'inferway/qwen3.8-27b-u6ncensored';
   const INFERWAY_BASE_URL = 'https://api.inferway.ai/v1';
   // E-posta OTP servisi backend adresi. Backend /send-code ve /verify-code yollarını sağlamalı.
-  const EMAIL_VERIFICATION_ENDPOINT = '';
+  const EMAIL_VERIFICATION_ENDPOINT = 'https://sarsilmaz-ai.onrender.com';
 </script>
 </body>
 </html>
