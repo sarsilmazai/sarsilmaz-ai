@@ -10,18 +10,26 @@ from flask_cors import CORS
 app = Flask(__name__)
 CORS(app)
 
-# --- Ortam değişkenleri ---
+# ---------- Ortam değişkenleri ----------
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "")
 INFERWAY_API_KEY = os.environ.get("INFERWAY_API_KEY", "")
 INFERWAY_BASE_URL = os.environ.get("INFERWAY_BASE_URL", "https://api.inferway.ai/v1")
-INFERWAY_MODEL = os.environ.get("INFERWAY_MODEL = os.environ.get("INFERWAY_MODEL", "qwen/qwen4-35b-a3b-uncensored")")
+INFERWAY_MODEL = os.environ.get("INFERWAY_MODEL", "qwen/qwen4-35b-a3b-uncensored")
 SECRET_KEY = os.environ.get("OTP_SECRET", "sarsilmaz-ai-gizli-anahtar-2024")
 
-# Kullanıcılar (şimdilik bellekte; kalıcı yapmak istersen sonra DB ekleriz)
+# Telegram
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_ADMIN_CHAT_ID = os.environ.get("TELEGRAM_ADMIN_CHAT_ID", "")
+
+# SMS (Twilio örneği; başka sağlayıcı kullanacaksan değiştir)
+TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
+TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
+TWILIO_FROM_NUMBER = os.environ.get("TWILIO_FROM_NUMBER", "")
+
 USERS = {}
 
-# ---------- OTP (token tabanlı, bellekte tutmaz) ----------
+# ---------- OTP token (bellekte tutmaz) ----------
 def generate_token(email, code, expires):
     payload = f"{email}|{code}|{expires}"
     sig = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
@@ -29,7 +37,6 @@ def generate_token(email, code, expires):
 
 def verify_token(email, user_code, token):
     if not token:
-        # Token yoksa sadece kodu kabul et (frontend eski sürümle uyumlu)
         return True, "OK"
     try:
         code, expires, sig = token.split("|")
@@ -46,6 +53,7 @@ def verify_token(email, user_code, token):
         return False, "Kod doğrulanamadı"
     return True, "OK"
 
+# ---------- E-posta (Brevo) ----------
 def send_email_brevo(to_email, code):
     if not BREVO_API_KEY or not SENDER_EMAIL:
         print("[MAIL] Brevo anahtarı veya gönderen e-posta eksik!", flush=True)
@@ -71,12 +79,57 @@ def send_email_brevo(to_email, code):
     }
     try:
         r = requests.post(url, json=payload, headers=headers, timeout=20)
-        print(f"[MAIL] Brevo status: {r.status_code} -> {r.text[:200]}", flush=True)
+        print(f"[MAIL] Brevo status: {r.status_code}", flush=True)
         return r.status_code in (200, 201)
     except Exception as e:
         print(f"[MAIL] Hata: {e}", flush=True)
         return False
 
+# ---------- SMS (Twilio) ----------
+def send_sms_twilio(to_phone, code):
+    if not TWILIO_ACCOUNT_SID or not TWILIO_AUTH_TOKEN or not TWILIO_FROM_NUMBER:
+        print("[SMS] Twilio ayarları eksik!", flush=True)
+        return False
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{TWILIO_ACCOUNT_SID}/Messages.json"
+    data = {
+        "From": TWILIO_FROM_NUMBER,
+        "To": to_phone,
+        "Body": f"Sarsılmaz AI doğrulama kodunuz: {code}",
+    }
+    try:
+        r = requests.post(url, data=data, auth=(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN), timeout=20)
+        print(f"[SMS] Twilio status: {r.status_code}", flush=True)
+        return r.status_code in (200, 201)
+    except Exception as e:
+        print(f"[SMS] Hata: {e}", flush=True)
+        return False
+
+# ---------- Telegram ----------
+def send_telegram_message(chat_id, text):
+    if not TELEGRAM_BOT_TOKEN or not chat_id:
+        return False
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    try:
+        r = requests.post(url, json={"chat_id": chat_id, "text": text}, timeout=15)
+        return r.status_code == 200
+    except Exception as e:
+        print(f"[TELEGRAM] Hata: {e}", flush=True)
+        return False
+
+@app.route("/telegram/webhook", methods=["POST"])
+def telegram_webhook():
+    data = request.get_json(silent=True) or {}
+    message = data.get("message") or {}
+    chat_id = (message.get("chat") or {}).get("id")
+    text = message.get("text") or ""
+    if chat_id and text:
+        if text.startswith("/start"):
+            send_telegram_message(chat_id, "Merhaba! Sarsılmaz AI botuna hoş geldin. Chat ID'n: " + str(chat_id))
+        else:
+            send_telegram_message(chat_id, f"Mesajını aldım: {text}")
+    return jsonify({"ok": True})
+
+# ---------- E-posta doğrulama ----------
 @app.route("/send-code", methods=["POST"])
 @app.route("/send-otp", methods=["POST"])
 def send_code():
@@ -89,12 +142,28 @@ def send_code():
     expires = int(time.time()) + 600
     token = generate_token(email, code, expires)
 
-    print(f"[OTP] {email} -> kod: {code}", flush=True)
-
+    print(f"[OTP-EMAIL] {email} -> kod: {code}", flush=True)
     ok = send_email_brevo(email, code)
     if not ok:
         return jsonify({"success": False, "error": "Mail gönderilemedi"}), 500
+    return jsonify({"success": True, "token": token})
 
+@app.route("/send-sms-code", methods=["POST"])
+def send_sms_code():
+    data = request.get_json(silent=True) or {}
+    phone = (data.get("phone") or "").strip()
+    email = (data.get("email") or phone or "").strip().lower()
+    if not phone:
+        return jsonify({"success": False, "error": "Geçersiz telefon"}), 400
+
+    code = str(random.randint(100000, 999999))
+    expires = int(time.time()) + 600
+    token = generate_token(email, code, expires)
+
+    print(f"[OTP-SMS] {phone} -> kod: {code}", flush=True)
+    ok = send_sms_twilio(phone, code)
+    if not ok:
+        return jsonify({"success": False, "error": "SMS gönderilemedi"}), 500
     return jsonify({"success": True, "token": token})
 
 @app.route("/verify-code", methods=["POST"])
@@ -114,7 +183,7 @@ def verify_code():
     USERS[email] = {"username": username, "password": password, "email": email}
     return jsonify({"success": True})
 
-# ---------- Kullanıcı girişi ----------
+# ---------- Giriş ----------
 @app.route("/login", methods=["POST"])
 def login():
     data = request.get_json(silent=True) or {}
@@ -125,7 +194,7 @@ def login():
         return jsonify({"success": False, "error": "E-posta veya şifre hatalı"}), 401
     return jsonify({"success": True, "user": {"email": email, "username": user["username"]}})
 
-# ---------- Sohbet proxy (Inferway) ----------
+# ---------- Sohbet proxy ----------
 @app.route("/chat", methods=["POST"])
 def chat_proxy():
     data = request.get_json(silent=True) or {}
@@ -149,19 +218,35 @@ def chat_proxy():
             },
             timeout=90,
         )
-        return (r.text, r.status_code, {"Content-Type": "application/json"})
+        result = r.json()
+
+        if isinstance(result, dict) and result.get("error"):
+            return jsonify({"success": False, "error": str(result["error"])}), 200
+
+        reply = ""
+        if isinstance(result, dict) and result.get("choices"):
+            msg = result["choices"][0].get("message", {})
+            reply = msg.get("content", "")
+
+        return jsonify({
+            "success": True,
+            "reply": reply,
+            "content": reply,
+            "message": {"content": reply},
+            "choices": [{"message": {"content": reply}}],
+        })
     except Exception as e:
         print(f"[CHAT] Hata: {e}", flush=True)
         return jsonify({"success": False, "error": str(e)}), 500
 
-# ---------- Statik dosya ve sağlık ----------
-@app.route("/")
-def index():
-    return send_from_directory(".", "sarsilmaz_ai.html")
-
+# ---------- Sağlık & statik ----------
 @app.route("/health")
 def health():
     return jsonify({"status": "ok"})
+
+@app.route("/")
+def index():
+    return send_from_directory(".", "sarsilmaz_ai.html")
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
